@@ -3,10 +3,14 @@ build/
 *.o
 *.obj
 *.exe
+*.dll
 *.pdb
 *.ilk
 *.exp
 *.lib
+
+# Runtime settings generated inside include\
+include/*.ini
 
 # Local test & sample media files
 *.mp4

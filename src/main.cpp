@@ -4,6 +4,9 @@
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PWSTR /*lpCmdLine*/, int nCmdShow) {
+    // Register <exeDir>\include as the primary DLL and runtime asset directory
+    videox::InitializeIncludeRuntime();
+
     // Enable Per-Monitor V2 DPI awareness dynamically (in addition to manifest)
     using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
     if (auto fn = reinterpret_cast<SetDpiCtxFn>(reinterpret_cast<void*>(

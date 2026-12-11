@@ -13,6 +13,7 @@ constexpr COLORREF kEnhanceAccent  = RGB(217, 119, 6);
 
 enum MainCtrlId {
     IDC_LBL_ENV = 1001,
+    IDC_BTN_INCLUDE_DIR,
     IDC_BTN_FFMPEG_PATH,
     IDC_BTN_CARD_SPLIT,
     IDC_BTN_CARD_MERGE,
@@ -85,8 +86,9 @@ LRESULT CALLBACK MainWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 void MainWindow::CreateControls() {
     const auto& t = theme_;
 
-    lblEnv_ = CreateLabel(hwnd_, t, L"FFmpeg ve donanım hızlandırma kontrol ediliyor...", 20, 90, 476, 38, IDC_LBL_ENV, true);
-    btnFfmpegPath_ = CreateButton(hwnd_, t, L"FFmpeg Yolu...", 504, 94, 116, 30, IDC_BTN_FFMPEG_PATH);
+    lblEnv_ = CreateLabel(hwnd_, t, L"include\\ klasöründeki FFmpeg DLL dosyaları ve GPU kontrol ediliyor...", 20, 90, 372, 38, IDC_LBL_ENV, true);
+    btnIncludeDir_ = CreateButton(hwnd_, t, L"include Klasörü", 400, 94, 108, 30, IDC_BTN_INCLUDE_DIR);
+    btnFfmpegPath_ = CreateButton(hwnd_, t, L"FFmpeg Yolu...", 514, 94, 106, 30, IDC_BTN_FFMPEG_PATH);
 
     btnSplitCard_ = CreateWindowExW(
         0, L"BUTTON", L"Video Bölme",
@@ -147,8 +149,17 @@ void MainWindow::UpdateEnvLabel() {
     envReady_ = true;
     if (!env.ffmpegFound) {
         SetControlText(lblEnv_,
-                       L"✖ FFmpeg bulunamadı! Lütfen 'FFmpeg Yolu...' ile ffmpeg.exe dosyasını seçin.");
+                       L"✖ FFmpeg bulunamadı! FFmpeg DLL dosyalarını include\\ klasörüne ekleyin.");
     } else {
+        std::wstring sourceLine;
+        if (env.runningFromInclude && env.dllsLoadedFromInclude) {
+            sourceLine = L"✓ FFmpeg DLL (include\\): " + std::to_wstring(env.loadedDllCount) +
+                         L" DLL yüklendi (avcodec " + env.avcodecVersion + L")";
+        } else if (env.runningFromInclude) {
+            sourceLine = L"✓ FFmpeg (include\\): Hazır";
+        } else {
+            sourceLine = L"✓ FFmpeg: " + env.ffmpegPath;
+        }
         std::wstring gpuInfo;
         if (env.hasNvencH264 && env.hasNvencHevc) {
             gpuInfo = L"★ GPU Hızlandırma: NVIDIA NVENC (H.264 & HEVC) Hazır";
@@ -157,7 +168,7 @@ void MainWindow::UpdateEnvLabel() {
         } else {
             gpuInfo = L"● Kodlayıcı: CPU (libx264 / libx265) + Kayıpsız Kopyalama";
         }
-        SetControlText(lblEnv_, L"✓ FFmpeg: " + env.ffmpegPath + L"\n" + gpuInfo);
+        SetControlText(lblEnv_, sourceLine + L"\n" + gpuInfo);
     }
     InvalidateRect(lblEnv_, nullptr, TRUE);
 }
@@ -278,10 +289,15 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                             RedrawCards();
                         }
                         return 0;
+                    case IDC_BTN_INCLUDE_DIR: {
+                        OpenPathInExplorer(GetIncludeDirectory());
+                        return 0;
+                    }
                     case IDC_BTN_FFMPEG_PATH: {
                         auto cur = GetCurrentFFmpegEnv().ffmpegPath;
                         auto picked = OpenExecutableDialog(hwnd_, L"ffmpeg.exe Dosyasını Seçin", cur);
                         if (!picked.empty()) {
+                            SaveCustomFFmpegPath(picked);
                             StartEnvProbeAsync(picked);
                         }
                         return 0;

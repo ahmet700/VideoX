@@ -17,11 +17,78 @@ bool FileExistsW(const std::wstring& path) {
     return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
-std::wstring GetExeDirectory() {
-    wchar_t buf[MAX_PATH * 4]{};
-    DWORD len = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
-    if (len == 0) return L"";
-    return std::filesystem::path(buf).parent_path().wstring();
+std::wstring FormatAvVersion(unsigned ver) {
+    unsigned maj = (ver >> 16) & 0xFF;
+    unsigned min = (ver >> 8) & 0xFF;
+    unsigned mic = ver & 0xFF;
+    return std::to_wstring(maj) + L"." + std::to_wstring(min) + L"." + std::to_wstring(mic);
+}
+
+std::wstring FindDllMatchingPrefix(const std::wstring& dir, const std::wstring& prefixLower) {
+    std::error_code ec;
+    if (!std::filesystem::exists(std::filesystem::path(dir), ec)) return L"";
+    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(dir), ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::wstring fname = entry.path().filename().wstring();
+        std::wstring lower = ToLowerWide(fname);
+        if (lower.rfind(prefixLower, 0) == 0 && lower.size() > 4 &&
+            lower.substr(lower.size() - 4) == L".dll") {
+            return entry.path().wstring();
+        }
+    }
+    return L"";
+}
+
+void LoadAndVerifyIncludeFFmpegDlls(FFmpegEnv& env) {
+    env.includeDir = GetIncludeDirectory();
+    env.dllsLoadedFromInclude = false;
+    env.loadedDllCount = 0;
+    env.loadedDllNames.clear();
+
+    struct DllSpec {
+        const wchar_t* prefix;
+        const char* versionFn;
+        std::wstring* outVersion;
+    };
+    DllSpec specs[] = {
+        {L"avutil-",     "avutil_version",   &env.avutilVersion},
+        {L"swresample-", "swresample_version", nullptr},
+        {L"swscale-",    "swscale_version",  nullptr},
+        {L"avcodec-",    "avcodec_version",  &env.avcodecVersion},
+        {L"avformat-",   "avformat_version", &env.avformatVersion},
+        {L"avfilter-",   "avfilter_version", &env.avfilterVersion},
+        {L"avdevice-",   "avdevice_version", nullptr}
+    };
+
+    using AvVerFn = unsigned(__cdecl*)();
+    std::vector<HMODULE> loadedMods;
+
+    for (const auto& sp : specs) {
+        std::wstring dllPath = FindDllMatchingPrefix(env.includeDir, sp.prefix);
+        if (dllPath.empty()) continue;
+
+        HMODULE hMod = LoadLibraryExW(dllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!hMod) continue;
+
+        loadedMods.push_back(hMod);
+        env.loadedDllNames.push_back(std::filesystem::path(dllPath).filename().wstring());
+        ++env.loadedDllCount;
+
+        if (sp.versionFn && sp.outVersion) {
+            if (auto fn = reinterpret_cast<AvVerFn>(reinterpret_cast<void*>(GetProcAddress(hMod, sp.versionFn)))) {
+                *sp.outVersion = FormatAvVersion(fn());
+            }
+        }
+    }
+
+    // Core FFmpeg runtime verified if avutil + avcodec + avformat + avfilter loaded cleanly from include/
+    env.dllsLoadedFromInclude = (!env.avutilVersion.empty() && !env.avcodecVersion.empty() &&
+                                 !env.avformatVersion.empty() && !env.avfilterVersion.empty());
+
+    // Release temporary probe handles in reverse dependency order so DLLs aren't locked if user updates include/
+    for (auto it = loadedMods.rbegin(); it != loadedMods.rend(); ++it) {
+        FreeLibrary(*it);
+    }
 }
 
 std::wstring FindExecutableOnPath(const std::wstring& exeName) {
@@ -76,6 +143,8 @@ bool RunCaptureProcess(const std::wstring& exePath,
     std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
     cmdBuf.push_back(L'\0');
 
+    std::wstring workDir = std::filesystem::path(exePath).parent_path().wstring();
+
     BOOL created = CreateProcessW(
         exePath.c_str(),
         cmdBuf.data(),
@@ -84,7 +153,7 @@ bool RunCaptureProcess(const std::wstring& exePath,
         TRUE,
         CREATE_NO_WINDOW,
         nullptr,
-        nullptr,
+        workDir.empty() ? nullptr : workDir.c_str(),
         &si,
         &pi);
 
@@ -279,11 +348,41 @@ std::wstring BuildCommandLine(const std::wstring& exePath, const std::vector<std
     return cmd;
 }
 
+std::wstring LoadSavedCustomFFmpegPath() {
+    std::wstring iniPath = ResolveIncludePath(L"videox_settings.ini");
+    wchar_t buf[MAX_PATH * 4]{};
+    DWORD n = GetPrivateProfileStringW(L"FFmpeg", L"CustomPath", L"", buf,
+                                       static_cast<DWORD>(std::size(buf)), iniPath.c_str());
+    if (n > 0) {
+        std::wstring saved(buf, n);
+        if (FileExistsW(saved)) return saved;
+    }
+    return L"";
+}
+
+void SaveCustomFFmpegPath(const std::wstring& path) {
+    std::wstring iniPath = ResolveIncludePath(L"videox_settings.ini");
+    WritePrivateProfileStringW(L"FFmpeg", L"CustomPath", path.c_str(), iniPath.c_str());
+}
+
 FFmpegEnv DetectFFmpegEnvironment(const std::wstring& customFfmpegPath) {
+    InitializeIncludeRuntime();
+
     FFmpegEnv env;
+    LoadAndVerifyIncludeFFmpegDlls(env);
 
     std::vector<std::wstring> candidates;
-    if (!customFfmpegPath.empty()) candidates.push_back(customFfmpegPath);
+    if (!customFfmpegPath.empty()) {
+        candidates.push_back(customFfmpegPath);
+    } else {
+        std::wstring saved = LoadSavedCustomFFmpegPath();
+        if (!saved.empty()) candidates.push_back(saved);
+    }
+
+    // Priority #1: Centralized include\ directory (FFmpeg shared DLL runtime)
+    if (!env.includeDir.empty()) {
+        candidates.push_back((std::filesystem::path(env.includeDir) / L"ffmpeg.exe").wstring());
+    }
 
     std::wstring exeDir = GetExeDirectory();
     if (!exeDir.empty()) {
@@ -294,6 +393,7 @@ FFmpegEnv DetectFFmpegEnvironment(const std::wstring& customFfmpegPath) {
     std::wstring onPath = FindExecutableOnPath(L"ffmpeg.exe");
     if (!onPath.empty()) candidates.push_back(onPath);
 
+    candidates.push_back(L"C:\\ffmpeg\\dll\\ffmpeg.exe");
     candidates.push_back(L"C:\\ffmpeg\\ffmpeg.exe");
     candidates.push_back(L"C:\\ffmpeg\\bin\\ffmpeg.exe");
     candidates.push_back(L"C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe");
@@ -306,14 +406,24 @@ FFmpegEnv DetectFFmpegEnvironment(const std::wstring& customFfmpegPath) {
         }
     }
 
-    // Locate ffprobe right next to ffmpeg first
+    if (env.ffmpegFound && !env.includeDir.empty()) {
+        env.runningFromInclude = AreSamePath(
+            std::filesystem::path(env.ffmpegPath).parent_path().wstring(),
+            env.includeDir);
+    }
+
+    // Locate ffprobe right next to ffmpeg first (i.e., include\ffprobe.exe)
     std::vector<std::wstring> probeCandidates;
     if (env.ffmpegFound) {
         auto dir = std::filesystem::path(env.ffmpegPath).parent_path();
         probeCandidates.push_back((dir / L"ffprobe.exe").wstring());
     }
+    if (!env.includeDir.empty()) {
+        probeCandidates.push_back((std::filesystem::path(env.includeDir) / L"ffprobe.exe").wstring());
+    }
     std::wstring probeOnPath = FindExecutableOnPath(L"ffprobe.exe");
     if (!probeOnPath.empty()) probeCandidates.push_back(probeOnPath);
+    probeCandidates.push_back(L"C:\\ffmpeg\\dll\\ffprobe.exe");
     probeCandidates.push_back(L"C:\\ffmpeg\\ffprobe.exe");
     probeCandidates.push_back(L"C:\\ffmpeg\\bin\\ffprobe.exe");
 
@@ -1396,6 +1506,8 @@ RunResult FFmpegRunner::Execute(const std::wstring& ffmpegPath,
     std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
     cmdBuf.push_back(L'\0');
 
+    std::wstring workDir = std::filesystem::path(ffmpegPath).parent_path().wstring();
+
     PROCESS_INFORMATION pi{};
     BOOL created = CreateProcessW(
         ffmpegPath.c_str(),
@@ -1405,7 +1517,7 @@ RunResult FFmpegRunner::Execute(const std::wstring& ffmpegPath,
         TRUE,
         CREATE_NO_WINDOW | CREATE_SUSPENDED,
         nullptr,
-        nullptr,
+        workDir.empty() ? nullptr : workDir.c_str(),
         &si,
         &pi);
 

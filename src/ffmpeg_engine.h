@@ -8,11 +8,23 @@
 namespace videox {
 
 struct FFmpegEnv {
+    std::wstring includeDir;
     std::wstring ffmpegPath;
     std::wstring ffprobePath;
     std::wstring versionLine;
     bool ffmpegFound = false;
     bool ffprobeFound = false;
+    bool runningFromInclude = false;
+
+    // Directly loaded & verified FFmpeg DLLs from include\ (avutil, avcodec, avformat, avfilter, etc.)
+    bool dllsLoadedFromInclude = false;
+    int loadedDllCount = 0;
+    std::wstring avutilVersion;
+    std::wstring avcodecVersion;
+    std::wstring avformatVersion;
+    std::wstring avfilterVersion;
+    std::vector<std::wstring> loadedDllNames;
+
     bool hasNvencH264 = false;
     bool hasNvencHevc = false;
 };
@@ -231,10 +243,12 @@ struct RunResult {
 using ProgressCallback = std::function<void(const ProgressPayload&)>;
 using LogCallback = std::function<void(const std::wstring&)>;
 
-// Global environment discovery & runtime storage
+// Global environment discovery & runtime storage (settings stored in include\videox_settings.ini)
 FFmpegEnv DetectFFmpegEnvironment(const std::wstring& customFfmpegPath = L"");
 FFmpegEnv GetCurrentFFmpegEnv();
 void SetCurrentFFmpegEnv(const FFmpegEnv& env);
+std::wstring LoadSavedCustomFFmpegPath();
+void SaveCustomFFmpegPath(const std::wstring& path);
 
 // Proper Windows command-line argument quoting
 std::wstring QuoteWindowsArg(const std::wstring& arg);

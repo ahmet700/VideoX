@@ -224,4 +224,64 @@ inline bool IsVideoOrAudioExtension(const std::wstring& path) {
     return std::find(kExts.begin(), kExts.end(), ext) != kExts.end();
 }
 
+// Application executable directory and centralized runtime/DLL directory (<exeDir>\include)
+inline std::wstring GetExeDirectory() {
+    wchar_t buf[MAX_PATH * 4]{};
+    DWORD len = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    if (len == 0) return L".";
+    return std::filesystem::path(buf).parent_path().wstring();
+}
+
+inline std::wstring GetIncludeDirectory() {
+    std::filesystem::path exeDir(GetExeDirectory());
+    std::filesystem::path direct = exeDir / L"include";
+    std::error_code ec;
+    if (std::filesystem::exists(direct, ec)) {
+        return direct.wstring();
+    }
+    // Support tests running from build\ subdirectory by checking parent\include
+    std::filesystem::path parentInc = exeDir.parent_path() / L"include";
+    if (std::filesystem::exists(parentInc, ec)) {
+        return parentInc.wstring();
+    }
+    std::filesystem::create_directories(direct, ec);
+    return direct.wstring();
+}
+
+inline std::wstring ResolveIncludePath(const std::wstring& relativeName) {
+    return (std::filesystem::path(GetIncludeDirectory()) / relativeName).wstring();
+}
+
+// Registers <exeDir>\include as the primary DLL search directory and prepends it to process PATH
+// so FFmpeg DLLs and any future DLLs/assets placed in include\ are loaded automatically.
+inline void InitializeIncludeRuntime() {
+    std::wstring incDir = GetIncludeDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(incDir), ec);
+
+    // 1. Register include\ for LoadLibraryW / Windows DLL loader
+    SetDllDirectoryW(incDir.c_str());
+
+    using AddDllDirFn = PVOID(WINAPI*)(PCWSTR);
+    if (auto pAddDllDir = reinterpret_cast<AddDllDirFn>(reinterpret_cast<void*>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "AddDllDirectory")))) {
+        pAddDllDir(incDir.c_str());
+    }
+
+    // 2. Prepend include\ to process PATH so child processes & dependent DLLs resolve from include\ first
+    DWORD curLen = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    std::wstring curPath;
+    if (curLen > 0) {
+        curPath.resize(curLen);
+        DWORD copied = GetEnvironmentVariableW(L"PATH", curPath.data(), curLen);
+        curPath.resize(copied);
+    }
+    std::wstring lowerInc = ToLowerWide(incDir);
+    std::wstring lowerCur = ToLowerWide(curPath);
+    if (lowerCur.find(lowerInc) == std::wstring::npos) {
+        std::wstring newPath = curPath.empty() ? incDir : (incDir + L";" + curPath);
+        SetEnvironmentVariableW(L"PATH", newPath.c_str());
+    }
+}
+
 } // namespace videox

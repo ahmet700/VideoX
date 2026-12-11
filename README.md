@@ -25,9 +25,13 @@
 - **Tam Unicode desteği:** Türkçe karakterli (`ğ, ü, ş, ı, İ, ö, ç`), boşluklu ve kesme işaretli dosya yollarıyla sorunsuz çalışır.
 - **Otomatik NVIDIA NVENC algılama:** Sistemde destekli NVIDIA GPU varsa H.264 ve HEVC donanım hızlandırmasını otomatik etkinleştirir.
 
-## Gereksinimler
+## Gereksinimler ve `include\` Klasörü
 
-- **Çalıştırmak için:** Windows 10/11 (64-bit) ve sistemde kurulu `ffmpeg.exe` + `ffprobe.exe` (PATH üzerinde, `C:\ffmpeg\` içinde veya `VideoX.exe` yanında; ayrıca arayüzden özel yol seçilebilir).
+- **Merkezi Bağımlılık Klasörü (`include\`):**
+  `VideoX.exe` başlatıldığında yanındaki `include\` klasörünü otomatik olarak Windows DLL arama dizini (`SetDllDirectoryW` / `AddDllDirectory`) ve `PATH` önceliği olarak kaydeder.
+  - FFmpeg paylaşımlı (Shared) DLL dosyaları (`avcodec-*.dll`, `avdevice-*.dll`, `avfilter-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swresample-*.dll`, `swscale-*.dll`) ile `ffmpeg.exe` / `ffprobe.exe` doğrudan `include\` klasöründen yüklenip çalıştırılır.
+  - Uygulama ayarları (`include\videox_settings.ini`) ve projeye sonradan eklenecek tüm ek DLL, model veya yardımcı dosyalar da merkezi olarak `include\` klasöründe tutulur.
+- **Sistem:** Windows 10/11 (64-bit).
 - **Derlemek için:** MinGW-w64 / WinLibs GCC (`g++` ve `windres`).
 
 ## Derleme
@@ -51,11 +55,14 @@ Derleme sonucunda proje kök dizininde bağımsız `VideoX.exe` dosyası oluştu
 │   ├── merge_window.h/.cpp  # Video Birleştirme penceresi
 │   ├── convert_window.h/.cpp# Video Dönüştürme penceresi
 │   └── enhance_window.h/.cpp# Video Kalite İyileştirme penceresi
+├── include/
+│   ├── README.txt           # Merkezi çalışma & DLL klasörü açıklaması
+│   └── (FFmpeg DLL'leri, paylaşımlı ffmpeg.exe/ffprobe.exe ve tüm ek çalışma dosyaları)
 ├── resources/
 │   ├── app.manifest         # ComCtl32 v6 Visual Styles, PerMonitorV2 DPI ve UTF-8
 │   ├── app.rc               # İkon, manifest ve sürüm bilgisi
 │   └── videox.ico           # Çoklu çözünürlüklü uygulama ikonu
 ├── tests/
-│   └── engine_test.cpp      # 31 maddelik uçtan uca FFmpeg motor testi
+│   └── engine_test.cpp      # 33 maddelik uçtan uca FFmpeg DLL motor testi
 └── build.ps1                # Tek komutla derleme betiği
 ```

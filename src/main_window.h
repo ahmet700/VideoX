@@ -33,6 +33,7 @@ private:
     UiTheme theme_;
 
     HWND lblEnv_ = nullptr;
+    HWND btnIncludeDir_ = nullptr;
     HWND btnFfmpegPath_ = nullptr;
     HWND btnSplitCard_ = nullptr;
     HWND btnMergeCard_ = nullptr;

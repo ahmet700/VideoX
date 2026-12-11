@@ -26,6 +26,11 @@ int wmain() {
     FFmpegEnv env = DetectFFmpegEnvironment();
     Check(env.ffmpegFound, "FFmpeg detected: " + WideToUtf8(env.ffmpegPath));
     Check(env.ffprobeFound, "FFprobe detected: " + WideToUtf8(env.ffprobePath));
+    Check(env.runningFromInclude, "FFmpeg running directly from include\\ directory");
+    Check(env.dllsLoadedFromInclude && env.loadedDllCount >= 7,
+          "FFmpeg shared DLLs loaded & verified from include\\ (" + std::to_string(env.loadedDllCount) + " DLLs: avcodec " +
+          WideToUtf8(env.avcodecVersion) + ", avformat " + WideToUtf8(env.avformatVersion) + ", avfilter " +
+          WideToUtf8(env.avfilterVersion) + ")");
     std::cout << "  NVENC H.264: " << (env.hasNvencH264 ? "YES" : "NO")
               << " | NVENC HEVC: " << (env.hasNvencHevc ? "YES" : "NO") << "\n";
 
