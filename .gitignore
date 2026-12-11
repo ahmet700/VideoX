@@ -1,0 +1,35 @@
+# Build outputs & binaries
+build/
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# Local test & sample media files
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.wmv
+*.flv
+*.webm
+*.m4v
+*.ts
+*.gif
+*.mp3
+*.wav
+*.m4a
+*.flac
+
+# IDE / Editor / OS files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+*.tmp
+*.log
